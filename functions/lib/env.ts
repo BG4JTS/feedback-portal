@@ -7,6 +7,7 @@ export interface Env {
   PROJECTS_JSON?: string;
   TURNSTILE_SITE_KEY?: string;
   TURNSTILE_SECRET_KEY?: string;
+  TURNSTILE_HOSTNAMES?: string;
   DEMO_MODE?: string;
   SITE_TITLE?: string;
 }

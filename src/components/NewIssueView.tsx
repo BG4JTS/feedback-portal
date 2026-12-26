@@ -64,6 +64,7 @@ export function NewIssueView({ project, auth, isDark, onNavigate }: NewIssueView
   const [selectedLabels, setSelectedLabels] = useState<string[]>(project.defaultLabels ?? []);
   const [repoLabels, setRepoLabels] = useState<FeedbackLabel[]>([]);
   const [turnstileToken, setTurnstileToken] = useState('');
+  const [turnstileResetKey, setTurnstileResetKey] = useState(0);
 
   // Auto-prefilled OMT diagnostics from URL
   const [prefilledVersion, setPrefilledVersion] = useState('');
@@ -444,6 +445,10 @@ export function NewIssueView({ project, auth, isDark, onNavigate }: NewIssueView
       });
       onNavigate(`/${project.slug}/issues/${res.issue.number}`);
     } catch (err: unknown) {
+      if (needTurnstile) {
+        setTurnstileToken('');
+        setTurnstileResetKey((k) => k + 1);
+      }
       setError(err instanceof Error ? err.message : '提交失败，请稍后重试');
     } finally {
       setSubmitting(false);
@@ -873,7 +878,9 @@ export function NewIssueView({ project, auth, isDark, onNavigate }: NewIssueView
             {needTurnstile && auth?.turnstileSiteKey && (
               <TurnstileWidget
                 siteKey={auth.turnstileSiteKey}
+                action="create_issue"
                 isDark={isDark}
+                resetKey={turnstileResetKey}
                 onVerify={setTurnstileToken}
                 onExpire={() => setTurnstileToken('')}
               />

@@ -7,12 +7,14 @@ declare global {
         container: HTMLElement,
         options: {
           sitekey: string;
+          action?: string;
           theme?: 'light' | 'dark' | 'auto';
           callback: (token: string) => void;
           'expired-callback'?: () => void;
           'error-callback'?: () => void;
         }
       ) => string;
+      reset: (widgetId: string) => void;
       remove: (widgetId: string) => void;
     };
   }
@@ -20,16 +22,32 @@ declare global {
 
 interface TurnstileWidgetProps {
   siteKey: string;
+  action?: string;
   isDark: boolean;
+  resetKey?: number;
   onVerify: (token: string) => void;
   onExpire?: () => void;
 }
 
 const SCRIPT_ID = 'cf-turnstile-script';
 
-export function TurnstileWidget({ siteKey, isDark, onVerify, onExpire }: TurnstileWidgetProps) {
+export function TurnstileWidget({
+  siteKey,
+  action,
+  isDark,
+  resetKey = 0,
+  onVerify,
+  onExpire,
+}: TurnstileWidgetProps) {
   const containerRef = useRef<HTMLDivElement | null>(null);
   const widgetIdRef = useRef<string | null>(null);
+  const onVerifyRef = useRef(onVerify);
+  const onExpireRef = useRef(onExpire);
+
+  useEffect(() => {
+    onVerifyRef.current = onVerify;
+    onExpireRef.current = onExpire;
+  });
 
   useEffect(() => {
     let cancelled = false;
@@ -42,10 +60,11 @@ export function TurnstileWidget({ siteKey, isDark, onVerify, onExpire }: Turnsti
       }
       widgetIdRef.current = window.turnstile.render(containerRef.current, {
         sitekey: siteKey,
+        action,
         theme: isDark ? 'dark' : 'light',
-        callback: onVerify,
-        'expired-callback': () => onExpire?.(),
-        'error-callback': () => onExpire?.(),
+        callback: (token) => onVerifyRef.current(token),
+        'expired-callback': () => onExpireRef.current?.(),
+        'error-callback': () => onExpireRef.current?.(),
       });
     }
 
@@ -79,7 +98,13 @@ export function TurnstileWidget({ siteKey, isDark, onVerify, onExpire }: Turnsti
         widgetIdRef.current = null;
       }
     };
-  }, [siteKey, isDark, onVerify, onExpire]);
+  }, [siteKey, action, isDark]);
+
+  useEffect(() => {
+    if (resetKey > 0 && widgetIdRef.current && window.turnstile) {
+      window.turnstile.reset(widgetIdRef.current);
+    }
+  }, [resetKey]);
 
   return <div ref={containerRef} className="my-2" />;
 }

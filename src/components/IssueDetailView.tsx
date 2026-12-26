@@ -66,6 +66,7 @@ export function IssueDetailView({
   const [guestName, setGuestName] = useState(() => localStorage.getItem('fb_guest_name') || '');
   const [activeTab, setActiveTab] = useState<'write' | 'preview'>('write');
   const [turnstileToken, setTurnstileToken] = useState('');
+  const [turnstileResetKey, setTurnstileResetKey] = useState(0);
   const [submitting, setSubmitting] = useState(false);
   const [submitError, setSubmitError] = useState<string | null>(null);
 
@@ -140,6 +141,10 @@ export function IssueDetailView({
     } catch (err: unknown) {
       setSubmitError(err instanceof Error ? err.message : '提交评论失败');
     } finally {
+      if (needTurnstile) {
+        setTurnstileToken('');
+        setTurnstileResetKey((k) => k + 1);
+      }
       setSubmitting(false);
     }
   }
@@ -480,7 +485,9 @@ export function IssueDetailView({
               {needTurnstile && auth?.turnstileSiteKey && (
                 <TurnstileWidget
                   siteKey={auth.turnstileSiteKey}
+                  action="create_comment"
                   isDark={isDark}
+                  resetKey={turnstileResetKey}
                   onVerify={setTurnstileToken}
                   onExpire={() => setTurnstileToken('')}
                 />

@@ -74,20 +74,57 @@ app.onError((err, c) => {
   return c.json({ error: 'Internal server error' }, 500);
 });
 
-async function verifyTurnstile(secretKey: string, token: string | undefined, ip?: string): Promise<boolean> {
-  if (!token) return false;
+async function verifyTurnstile(options: {
+  secretKey: string;
+  token: string | undefined;
+  expectedAction: string;
+  expectedHostnames?: string;
+  ip?: string;
+}): Promise<boolean> {
+  const { secretKey, token, expectedAction, expectedHostnames, ip } = options;
+  if (typeof token !== 'string' || token.length === 0 || token.length > 2048) {
+    return false;
+  }
+
+  const allowlist = new Set(
+    (expectedHostnames ?? '')
+      .split(',')
+      .map((h) => h.trim().toLowerCase())
+      .filter(Boolean)
+  );
+
   const form = new URLSearchParams();
   form.set('secret', secretKey);
   form.set('response', token);
   if (ip) form.set('remoteip', ip);
 
-  const res = await fetch('https://challenges.cloudflare.com/turnstile/v0/siteverify', {
-    method: 'POST',
-    body: form,
-  });
-  if (!res.ok) return false;
-  const data = (await res.json()) as { success?: boolean };
-  return data.success === true;
+  let data: { success?: boolean; action?: string; hostname?: string };
+  try {
+    const res = await fetch('https://challenges.cloudflare.com/turnstile/v0/siteverify', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
+      signal: AbortSignal.timeout(10_000),
+      body: form,
+    });
+    if (!res.ok) return false;
+    data = (await res.json()) as { success?: boolean; action?: string; hostname?: string };
+  } catch (err) {
+    console.error(
+      JSON.stringify({
+        message: 'turnstile siteverify failed',
+        error: err instanceof Error ? err.message : String(err),
+      })
+    );
+    return false;
+  }
+
+  if (data.success !== true) return false;
+  if (data.action !== expectedAction) return false;
+  if (allowlist.size > 0) {
+    const hostname = typeof data.hostname === 'string' ? data.hostname.toLowerCase() : '';
+    if (!allowlist.has(hostname)) return false;
+  }
+  return true;
 }
 
 function isSecureRequest(url: string): boolean {
@@ -487,14 +524,18 @@ app.post('/projects/:slug/issues', async (c) => {
 
   if (c.env.TURNSTILE_SECRET_KEY) {
     const cfIp = c.req.header('CF-Connecting-IP');
-    const ok = await verifyTurnstile(
-      c.env.TURNSTILE_SECRET_KEY,
-      typeof bodyJson.turnstileToken === 'string' ? bodyJson.turnstileToken : undefined,
-      cfIp
-    );
+    const ok = await verifyTurnstile({
+      secretKey: c.env.TURNSTILE_SECRET_KEY,
+      token: typeof bodyJson.turnstileToken === 'string' ? bodyJson.turnstileToken : undefined,
+      expectedAction: 'create_issue',
+      expectedHostnames: c.env.TURNSTILE_HOSTNAMES,
+      ip: cfIp,
+    });
     if (!ok) {
       return c.json({ error: '人机验证失败，请重试' }, 400);
     }
+  } else if (c.env.TURNSTILE_SITE_KEY) {
+    return c.json({ error: '人机验证服务未正确配置' }, 503);
   }
 
   const created = await createRepoIssue({
@@ -567,14 +608,18 @@ app.post('/projects/:slug/issues/:number/comments', async (c) => {
 
   if (c.env.TURNSTILE_SECRET_KEY) {
     const cfIp = c.req.header('CF-Connecting-IP');
-    const ok = await verifyTurnstile(
-      c.env.TURNSTILE_SECRET_KEY,
-      typeof bodyJson.turnstileToken === 'string' ? bodyJson.turnstileToken : undefined,
-      cfIp
-    );
+    const ok = await verifyTurnstile({
+      secretKey: c.env.TURNSTILE_SECRET_KEY,
+      token: typeof bodyJson.turnstileToken === 'string' ? bodyJson.turnstileToken : undefined,
+      expectedAction: 'create_comment',
+      expectedHostnames: c.env.TURNSTILE_HOSTNAMES,
+      ip: cfIp,
+    });
     if (!ok) {
       return c.json({ error: '人机验证失败，请重试' }, 400);
     }
+  } else if (c.env.TURNSTILE_SITE_KEY) {
+    return c.json({ error: '人机验证服务未正确配置' }, 503);
   }
 
   const comment = await createRepoComment({

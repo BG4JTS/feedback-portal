@@ -29,6 +29,8 @@ ADMIN_GITHUB_USERS=
 # 6. Cloudflare Turnstile 人机验证（可选；配置后匿名提交需通过验证）
 TURNSTILE_SITE_KEY=
 TURNSTILE_SECRET_KEY=
+# 可选：逗号分隔的允许前端域名（如 fb.bg4jts.cn）
+TURNSTILE_HOSTNAMES=
 
 # 7. 本地演示模式（设为 true 时无需配置 GITHUB_TOKEN 即可体验完整读写交互）
 DEMO_MODE=true
