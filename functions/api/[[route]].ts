@@ -51,7 +51,7 @@ const VALID_REACTIONS = new Set<ReactionContent>([
   'eyes',
 ]);
 
-const app = new Hono<{ Bindings: Env }>().basePath('/api');
+export const app = new Hono<{ Bindings: Env }>().basePath('/api');
 
 // Security headers for all API responses (default no-store; read routes opt into edge caching)
 app.use('*', async (c, next) => {
