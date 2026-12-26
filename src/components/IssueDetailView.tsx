@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useMemo, useState } from 'react';
 import {
   ArrowLeft,
   ArrowUpRight,
@@ -6,9 +6,11 @@ import {
   ChevronUp,
   Loader2,
   RefreshCw,
+  ShieldAlert,
   SmilePlus,
   Tag,
 } from 'lucide-react';
+import { checkSensitiveContent } from '../../shared/sensitiveCheck';
 import type {
   AuthStatusResponse,
   FeedbackComment,
@@ -67,6 +69,7 @@ export function IssueDetailView({
   const [activeTab, setActiveTab] = useState<'write' | 'preview'>('write');
   const [turnstileToken, setTurnstileToken] = useState('');
   const [turnstileResetKey, setTurnstileResetKey] = useState(0);
+  const [confirmPublicSecurity, setConfirmPublicSecurity] = useState(false);
   const [submitting, setSubmitting] = useState(false);
   const [submitError, setSubmitError] = useState<string | null>(null);
 
@@ -108,6 +111,8 @@ export function IssueDetailView({
   );
   const canDirectSubmit = Boolean(auth?.user || auth?.anonymousEnabled);
   const needTurnstile = Boolean(!auth?.user && auth?.turnstileSiteKey && !auth?.demoMode);
+  const securityReportUrl = `https://github.com/${project.repo}/security/advisories/new`;
+  const sensitiveCheck = useMemo(() => checkSensitiveContent(commentBody), [commentBody]);
 
   async function handleCommentSubmit(e: React.FormEvent) {
     e.preventDefault();
@@ -124,6 +129,18 @@ export function IssueDetailView({
       return;
     }
 
+    if (sensitiveCheck.secrets.length > 0) {
+      setSubmitError(
+        `检测到疑似敏感凭据（${sensitiveCheck.secrets.join('、')}），请先脱敏移除后再提交公开评论。`
+      );
+      return;
+    }
+
+    if (sensitiveCheck.securityKeywords.length > 0 && !confirmPublicSecurity) {
+      setSubmitError('检测到疑似安全漏洞相关描述，请先确认不含可利用漏洞详情，或改走私密漏洞上报通道。');
+      return;
+    }
+
     setSubmitting(true);
     try {
       if (!auth?.user && guestName.trim()) {
@@ -137,6 +154,7 @@ export function IssueDetailView({
       setComments((prev) => [...prev, res.comment]);
       setIssue((prev) => (prev ? { ...prev, commentsCount: prev.commentsCount + 1 } : prev));
       setCommentBody('');
+      setConfirmPublicSecurity(false);
       setActiveTab('write');
     } catch (err: unknown) {
       setSubmitError(err instanceof Error ? err.message : '提交评论失败');
@@ -482,6 +500,45 @@ export function IssueDetailView({
                 </div>
               )}
 
+              {sensitiveCheck.secrets.length > 0 && (
+                <div className="px-3 py-2 border border-danger-fg/50 bg-danger-subtle text-danger-fg text-[12px] flex items-start gap-2">
+                  <ShieldAlert className="w-4 h-4 shrink-0 mt-0.5" />
+                  <span>
+                    检测到疑似敏感凭据（<strong>{sensitiveCheck.secrets.join('、')}</strong>
+                    ），已阻止提交。请移除或打码后再试。
+                  </span>
+                </div>
+              )}
+
+              {sensitiveCheck.secrets.length === 0 && sensitiveCheck.securityKeywords.length > 0 && (
+                <div className="px-3 py-2 border border-attention-fg/50 bg-attention-subtle text-fg-default text-[12px] space-y-1.5">
+                  <div className="flex items-start gap-2">
+                    <ShieldAlert className="w-4 h-4 text-attention-fg shrink-0 mt-0.5" />
+                    <span>
+                      评论包含安全相关关键词，如涉及未修复漏洞或 PoC 请改走{' '}
+                      <a
+                        href={securityReportUrl}
+                        target="_blank"
+                        rel="noopener noreferrer"
+                        className="text-danger-fg font-medium underline"
+                      >
+                        私密漏洞上报通道
+                      </a>
+                      。
+                    </span>
+                  </div>
+                  <label className="flex items-center gap-2 cursor-pointer text-[12px]">
+                    <input
+                      type="checkbox"
+                      checked={confirmPublicSecurity}
+                      onChange={(e) => setConfirmPublicSecurity(e.target.checked)}
+                      className="accent-fg-default"
+                    />
+                    <span>我确认此评论不包含可利用漏洞详情或敏感信息</span>
+                  </label>
+                </div>
+              )}
+
               {needTurnstile && auth?.turnstileSiteKey && (
                 <TurnstileWidget
                   siteKey={auth.turnstileSiteKey}
@@ -500,8 +557,24 @@ export function IssueDetailView({
               )}
 
               <div className="flex items-center justify-between gap-2 flex-wrap">
-                <span className="text-[11px] font-mono-code text-fg-subtle">
-                  {auth?.user ? `@${auth.user.login}` : 'MARKDOWN SUPPORTED'}
+                <span className="text-[11px] text-fg-subtle">
+                  {auth?.user ? (
+                    <span className="font-mono-code">@{auth.user.login}</span>
+                  ) : (
+                    <span className="font-mono-code">MARKDOWN SUPPORTED</span>
+                  )}
+                  <span className="mx-1.5">·</span>
+                  <span>
+                    公开评论，切勿包含密钥或{' '}
+                    <a
+                      href={securityReportUrl}
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      className="text-danger-fg hover:underline"
+                    >
+                      安全漏洞详情
+                    </a>
+                  </span>
                 </span>
 
                 <div className="flex items-center gap-2">

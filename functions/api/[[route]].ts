@@ -2,6 +2,7 @@ import { Hono } from 'hono';
 import { getCookie, setCookie, deleteCookie } from 'hono/cookie';
 import { handle } from 'hono/cloudflare-pages';
 import { findProjectBySlug, resolveProjects } from '../../shared/projects';
+import { detectSecretCategories } from '../../shared/sensitiveCheck';
 import type { AuthStatusResponse, AuthUser, ReactionContent } from '../../shared/types';
 import {
   decryptSession,
@@ -55,6 +56,18 @@ export const app = new Hono<{ Bindings: Env }>().basePath('/api');
 
 // Security headers for all API responses (default no-store; read routes opt into edge caching)
 app.use('*', async (c, next) => {
+  const method = c.req.method.toUpperCase();
+  if (method !== 'GET' && method !== 'HEAD' && method !== 'OPTIONS') {
+    const origin = c.req.header('Origin');
+    const expectedOrigin = new URL(c.req.url).origin;
+    const secFetchSite = c.req.header('Sec-Fetch-Site');
+    if (origin && origin !== expectedOrigin) {
+      return c.json({ error: 'Forbidden: cross-origin request rejected' }, 403);
+    }
+    if (!origin && secFetchSite === 'cross-site') {
+      return c.json({ error: 'Forbidden: cross-site request rejected' }, 403);
+    }
+  }
   await next();
   c.header('X-Content-Type-Options', 'nosniff');
   c.header('X-Frame-Options', 'DENY');
@@ -522,6 +535,14 @@ app.post('/projects/:slug/issues', async (c) => {
     return c.json({ error: '当前站点未开启匿名提交，请使用 GitHub 登录' }, 401);
   }
 
+  const detectedSecrets = detectSecretCategories(`${title}\n${body}`);
+  if (detectedSecrets.length > 0) {
+    return c.json(
+      { error: `检测到疑似敏感凭据（${detectedSecrets.join('、')}），请先脱敏后再提交` },
+      400
+    );
+  }
+
   if (c.env.TURNSTILE_SECRET_KEY) {
     const cfIp = c.req.header('CF-Connecting-IP');
     const ok = await verifyTurnstile({
@@ -604,6 +625,14 @@ app.post('/projects/:slug/issues/:number/comments', async (c) => {
 
   if (!c.env.GITHUB_TOKEN) {
     return c.json({ error: '当前站点未开启匿名评论，请使用 GitHub 登录' }, 401);
+  }
+
+  const detectedSecrets = detectSecretCategories(body);
+  if (detectedSecrets.length > 0) {
+    return c.json(
+      { error: `检测到疑似敏感凭据（${detectedSecrets.join('、')}），请先脱敏后再提交` },
+      400
+    );
   }
 
   if (c.env.TURNSTILE_SECRET_KEY) {

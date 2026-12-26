@@ -5,9 +5,11 @@ import {
   Check,
   Copy,
   Loader2,
+  ShieldAlert,
   Sparkles,
   Tag,
 } from 'lucide-react';
+import { checkSensitiveContent } from '../../shared/sensitiveCheck';
 import type {
   AuthStatusResponse,
   FeedbackIssue,
@@ -65,6 +67,7 @@ export function NewIssueView({ project, auth, isDark, onNavigate }: NewIssueView
   const [repoLabels, setRepoLabels] = useState<FeedbackLabel[]>([]);
   const [turnstileToken, setTurnstileToken] = useState('');
   const [turnstileResetKey, setTurnstileResetKey] = useState(0);
+  const [confirmPublicSecurity, setConfirmPublicSecurity] = useState(false);
 
   // Auto-prefilled OMT diagnostics from URL
   const [prefilledVersion, setPrefilledVersion] = useState('');
@@ -406,6 +409,14 @@ export function NewIssueView({ project, auth, isDark, onNavigate }: NewIssueView
   const canDirectSubmit = Boolean(auth?.user || auth?.anonymousEnabled);
   const canPickLabels = Boolean(!auth?.user || auth?.isAdmin || auth?.demoMode);
   const needTurnstile = Boolean(!auth?.user && auth?.turnstileSiteKey && !auth?.demoMode);
+  const securityReportUrl = `https://github.com/${project.repo}/security/advisories/new`;
+  const sensitiveCheck = useMemo(
+    () =>
+      checkSensitiveContent(
+        `${title}\n${bugSteps}\n${bugActual}\n${bugExpected}\n${featureProblem}\n${featureProposal}\n${freeBody}\n${rawBody}`
+      ),
+    [title, bugSteps, bugActual, bugExpected, featureProblem, featureProposal, freeBody, rawBody]
+  );
   const loginHref = `/api/auth/login?returnTo=${encodeURIComponent(
     window.location.pathname + window.location.search
   )}`;
@@ -428,6 +439,18 @@ export function NewIssueView({ project, auth, isDark, onNavigate }: NewIssueView
 
     if (needTurnstile && !turnstileToken) {
       setError('请先完成人机验证');
+      return;
+    }
+
+    if (sensitiveCheck.secrets.length > 0) {
+      setError(
+        `检测到疑似敏感凭据（${sensitiveCheck.secrets.join('、')}），请先脱敏移除后再提交公开 Issue。`
+      );
+      return;
+    }
+
+    if (sensitiveCheck.securityKeywords.length > 0 && !confirmPublicSecurity) {
+      setError('检测到疑似安全漏洞相关描述，请先确认不含可利用漏洞详情，或改走私密漏洞上报通道。');
       return;
     }
 
@@ -482,6 +505,27 @@ export function NewIssueView({ project, auth, isDark, onNavigate }: NewIssueView
         >
           {editorMode === 'guided' ? 'RAW MARKDOWN' : 'GUIDED FORM'}
         </button>
+      </div>
+
+      {/* Public disclosure & 0-day warning */}
+      <div className="mt-4 px-4 py-3 border border-danger-fg/35 bg-danger-subtle/50 text-[12px] text-fg-default flex items-start justify-between gap-3 flex-wrap">
+        <div className="flex items-start gap-2.5 min-w-0">
+          <ShieldAlert className="w-4 h-4 text-danger-fg shrink-0 mt-0.5" />
+          <div className="leading-relaxed">
+            <span className="font-semibold">提交内容将直接公开</span>：所有反馈都会同步为{' '}
+            <span className="font-mono-code text-[11px]">{project.repo}</span> 的公开 Issue。
+            请勿提交 <strong>0-day 安全漏洞、攻击 PoC、密码、API Key 或私人数据</strong>。
+          </div>
+        </div>
+        <a
+          href={securityReportUrl}
+          target="_blank"
+          rel="noopener noreferrer"
+          className="inline-flex items-center gap-1 shrink-0 text-[11px] font-medium text-danger-fg hover:underline"
+        >
+          <span>私密上报安全漏洞</span>
+          <ArrowUpRight className="w-3.5 h-3.5" />
+        </a>
       </div>
 
       {/* Read-only notice when server has no GITHUB_TOKEN & no OAuth */}
@@ -875,6 +919,49 @@ export function NewIssueView({ project, auth, isDark, onNavigate }: NewIssueView
               </div>
             )}
 
+            {sensitiveCheck.secrets.length > 0 && (
+              <div className="px-3 py-2.5 border border-danger-fg/50 bg-danger-subtle text-danger-fg text-[12px] flex items-start gap-2">
+                <ShieldAlert className="w-4 h-4 shrink-0 mt-0.5" />
+                <span>
+                  检测到疑似敏感凭据（<strong>{sensitiveCheck.secrets.join('、')}</strong>
+                  ），已阻止提交。请删除或打码后再试（已泄露的密钥请立即吊销轮换）。
+                </span>
+              </div>
+            )}
+
+            {sensitiveCheck.secrets.length === 0 && sensitiveCheck.securityKeywords.length > 0 && (
+              <div className="px-3 py-2.5 border border-attention-fg/50 bg-attention-subtle text-fg-default text-[12px] space-y-2">
+                <div className="flex items-start gap-2">
+                  <ShieldAlert className="w-4 h-4 text-attention-fg shrink-0 mt-0.5" />
+                  <span>
+                    内容包含安全相关关键词（
+                    <span className="font-mono-code text-[11px]">
+                      {sensitiveCheck.securityKeywords.join(', ')}
+                    </span>
+                    ）。若涉及未修复漏洞或可复现 PoC，请勿公开提交，改用{' '}
+                    <a
+                      href={securityReportUrl}
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      className="text-danger-fg font-medium underline"
+                    >
+                      私密漏洞上报通道
+                    </a>
+                    。
+                  </span>
+                </div>
+                <label className="flex items-center gap-2 cursor-pointer text-[12px]">
+                  <input
+                    type="checkbox"
+                    checked={confirmPublicSecurity}
+                    onChange={(e) => setConfirmPublicSecurity(e.target.checked)}
+                    className="accent-fg-default"
+                  />
+                  <span>我确认此内容不包含可被利用的安全漏洞详情或敏感信息，可以公开</span>
+                </label>
+              </div>
+            )}
+
             {needTurnstile && auth?.turnstileSiteKey && (
               <TurnstileWidget
                 siteKey={auth.turnstileSiteKey}
@@ -994,7 +1081,18 @@ export function NewIssueView({ project, auth, isDark, onNavigate }: NewIssueView
               Target Repository
             </div>
             <div className="font-mono-code text-[12px] text-fg-default">{project.repo}</div>
-            <p className="pt-1">提交的内容会同步为公开 GitHub Issue，切勿包含密码、密钥或私人信息。</p>
+            <p className="pt-1">
+              提交的内容会同步为公开 GitHub Issue，切勿包含 0-day 漏洞细节、密码、密钥或私人信息。
+            </p>
+            <a
+              href={securityReportUrl}
+              target="_blank"
+              rel="noopener noreferrer"
+              className="inline-flex items-center gap-1 pt-0.5 text-[11px] text-danger-fg hover:underline"
+            >
+              <span>私密上报安全漏洞</span>
+              <ArrowUpRight className="w-3 h-3" />
+            </a>
           </div>
         </aside>
       </form>
