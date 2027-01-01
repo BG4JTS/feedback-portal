@@ -52,7 +52,10 @@ const VALID_REACTIONS = new Set<ReactionContent>([
   'eyes',
 ]);
 
-export const app = new Hono<{ Bindings: Env }>().basePath('/api');
+export const app = new Hono<{
+  Bindings: Env;
+  Variables: { usedSessionToken?: boolean };
+}>().basePath('/api');
 
 // Security headers for all API responses (default no-store; read routes opt into edge caching)
 app.use('*', async (c, next) => {
@@ -80,6 +83,20 @@ app.use('*', async (c, next) => {
 // Centralized error handler (never leaks stack traces)
 app.onError((err, c) => {
   if (err instanceof GitHubApiError) {
+    if (err.status === 401) {
+      if (c.get('usedSessionToken')) {
+        deleteCookie(c, SESSION_COOKIE, { path: '/' });
+        c.header('X-Auth-Expired', '1');
+        return c.json(
+          { error: 'GitHub 登录凭据已失效，请重新登录', code: 'SESSION_EXPIRED' },
+          401
+        );
+      }
+      return c.json(
+        { error: '服务端 GitHub Token 无效或已过期，请联系管理员更新 GITHUB_TOKEN' },
+        502
+      );
+    }
     const status = err.status === 404 ? 404 : err.status === 403 ? 403 : err.status === 422 ? 422 : 502;
     return c.json({ error: err.message }, status);
   }
@@ -320,11 +337,33 @@ app.get('/projects/:slug/labels', async (c) => {
     }
   }
 
-  const token = session?.accessToken || c.env.GITHUB_TOKEN;
-  const result = await listRepoLabels(project.repo, token, {
-    bypassCache: bypass,
-    scopeKey: session ? `u:${session.user.login}` : 'pub',
-  });
+  let result;
+  if (session) {
+    c.set('usedSessionToken', true);
+    try {
+      result = await listRepoLabels(project.repo, session.accessToken, {
+        bypassCache: bypass,
+        scopeKey: `u:${session.user.login}`,
+      });
+    } catch (err) {
+      if (err instanceof GitHubApiError && err.status === 401) {
+        deleteCookie(c, SESSION_COOKIE, { path: '/' });
+        c.header('X-Auth-Expired', '1');
+        c.set('usedSessionToken', false);
+        result = await listRepoLabels(project.repo, c.env.GITHUB_TOKEN, {
+          bypassCache: bypass,
+          scopeKey: 'pub',
+        });
+      } else {
+        throw err;
+      }
+    }
+  } else {
+    result = await listRepoLabels(project.repo, c.env.GITHUB_TOKEN, {
+      bypassCache: bypass,
+      scopeKey: 'pub',
+    });
+  }
 
   const payload = { labels: result.data, cachedAt: result.cachedAt };
   c.header('X-Cache', result.cacheStatus);
@@ -393,20 +432,60 @@ app.get('/projects/:slug/issues', async (c) => {
     }
   }
 
-  const token = session?.accessToken || c.env.GITHUB_TOKEN;
-  const result = await listRepoIssues({
-    repo: project.repo,
-    state,
-    label,
-    search,
-    sort,
-    page,
-    perPage,
-    token,
-    maintainers: getAdminSet(c.env),
-    bypassCache: bypass,
-    scopeKey: session ? `u:${session.user.login}` : 'pub',
-  });
+  let result;
+  if (session) {
+    c.set('usedSessionToken', true);
+    try {
+      result = await listRepoIssues({
+        repo: project.repo,
+        state,
+        label,
+        search,
+        sort,
+        page,
+        perPage,
+        token: session.accessToken,
+        maintainers: getAdminSet(c.env),
+        bypassCache: bypass,
+        scopeKey: `u:${session.user.login}`,
+      });
+    } catch (err) {
+      if (err instanceof GitHubApiError && err.status === 401) {
+        deleteCookie(c, SESSION_COOKIE, { path: '/' });
+        c.header('X-Auth-Expired', '1');
+        c.set('usedSessionToken', false);
+        result = await listRepoIssues({
+          repo: project.repo,
+          state,
+          label,
+          search,
+          sort,
+          page,
+          perPage,
+          token: c.env.GITHUB_TOKEN,
+          maintainers: getAdminSet(c.env),
+          bypassCache: bypass,
+          scopeKey: 'pub',
+        });
+      } else {
+        throw err;
+      }
+    }
+  } else {
+    result = await listRepoIssues({
+      repo: project.repo,
+      state,
+      label,
+      search,
+      sort,
+      page,
+      perPage,
+      token: c.env.GITHUB_TOKEN,
+      maintainers: getAdminSet(c.env),
+      bypassCache: bypass,
+      scopeKey: 'pub',
+    });
+  }
 
   c.header('X-Cache', result.cacheStatus);
   if (result.rateLimitRemaining) {
@@ -451,11 +530,33 @@ app.get('/projects/:slug/issues/:number', async (c) => {
     }
   }
 
-  const token = session?.accessToken || c.env.GITHUB_TOKEN;
-  const result = await getRepoIssueDetail(project.repo, issueNumber, token, getAdminSet(c.env), {
-    bypassCache: bypass,
-    scopeKey: session ? `u:${session.user.login}` : 'pub',
-  });
+  let result;
+  if (session) {
+    c.set('usedSessionToken', true);
+    try {
+      result = await getRepoIssueDetail(project.repo, issueNumber, session.accessToken, getAdminSet(c.env), {
+        bypassCache: bypass,
+        scopeKey: `u:${session.user.login}`,
+      });
+    } catch (err) {
+      if (err instanceof GitHubApiError && err.status === 401) {
+        deleteCookie(c, SESSION_COOKIE, { path: '/' });
+        c.header('X-Auth-Expired', '1');
+        c.set('usedSessionToken', false);
+        result = await getRepoIssueDetail(project.repo, issueNumber, c.env.GITHUB_TOKEN, getAdminSet(c.env), {
+          bypassCache: bypass,
+          scopeKey: 'pub',
+        });
+      } else {
+        throw err;
+      }
+    }
+  } else {
+    result = await getRepoIssueDetail(project.repo, issueNumber, c.env.GITHUB_TOKEN, getAdminSet(c.env), {
+      bypassCache: bypass,
+      scopeKey: 'pub',
+    });
+  }
 
   c.header('X-Cache', result.cacheStatus);
   if (result.rateLimitRemaining) {
@@ -516,6 +617,7 @@ app.post('/projects/:slug/issues', async (c) => {
 
   const origin = new URL(c.req.url).origin;
   if (session) {
+    c.set('usedSessionToken', true);
     const created = await createRepoIssue({
       repo: project.repo,
       title,
@@ -612,6 +714,7 @@ app.post('/projects/:slug/issues/:number/comments', async (c) => {
   const origin = new URL(c.req.url).origin;
   const detailEdgeKey = `${origin}/__cache/projects/${project.slug}/issues/${issueNumber}`;
   if (session) {
+    c.set('usedSessionToken', true);
     const comment = await createRepoComment({
       repo: project.repo,
       issueNumber,
@@ -711,7 +814,11 @@ app.patch('/projects/:slug/issues/:number', async (c) => {
   }
 
   const admin = isAdminUser(c.env, session.user.login);
-  const token = admin && c.env.GITHUB_TOKEN ? c.env.GITHUB_TOKEN : session.accessToken;
+  const useServerToken = Boolean(admin && c.env.GITHUB_TOKEN);
+  const token = useServerToken ? c.env.GITHUB_TOKEN! : session.accessToken;
+  if (!useServerToken) {
+    c.set('usedSessionToken', true);
+  }
 
   const updated = await updateRepoIssue({
     repo: project.repo,
@@ -755,6 +862,7 @@ app.post('/projects/:slug/issues/:number/reactions', async (c) => {
     return c.json({ error: '使用 GitHub 登录后即可添加表情回应' }, 401);
   }
 
+  c.set('usedSessionToken', true);
   await addIssueReaction({
     repo: project.repo,
     issueNumber,

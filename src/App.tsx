@@ -75,6 +75,14 @@ export function App() {
       .finally(() => setBooting(false));
   }, []);
 
+  useEffect(() => {
+    function onSessionExpired() {
+      setAuth((prev) => (prev ? { ...prev, user: null, isAdmin: false } : prev));
+    }
+    window.addEventListener('fb:session-expired', onSessionExpired);
+    return () => window.removeEventListener('fb:session-expired', onSessionExpired);
+  }, []);
+
   const navigate = useCallback((path: string) => {
     const currentFull = window.location.pathname + window.location.search;
     if (path !== currentFull) {

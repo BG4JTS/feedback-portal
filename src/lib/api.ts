@@ -22,6 +22,17 @@ async function apiFetch<T>(url: string, init?: RequestInit): Promise<T> {
   });
 
   const data = await res.json().catch(() => null);
+  const authExpired =
+    res.headers.get('X-Auth-Expired') === '1' ||
+    (res.status === 401 &&
+      data &&
+      typeof data === 'object' &&
+      'code' in data &&
+      data.code === 'SESSION_EXPIRED');
+  if (authExpired) {
+    window.dispatchEvent(new CustomEvent('fb:session-expired'));
+  }
+
   if (!res.ok) {
     const message =
       data && typeof data === 'object' && 'error' in data && typeof data.error === 'string'
